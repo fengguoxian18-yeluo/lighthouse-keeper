@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>灯塔守夜人 · Lighthouse Keeper</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { height:100%; background:#060b18; font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif; overflow:hidden; }
+  #wrap { position:relative; width:100vw; height:100vh; height:100dvh; display:flex; align-items:center; justify-content:center;
+          background:radial-gradient(1200px 700px at 50% 30%, #0d1830 0%, #060b18 70%); }
+  #stage { position:relative; }
+  canvas { display:block; border-radius:14px; box-shadow:0 24px 80px rgba(0,0,0,.65), 0 0 0 1px rgba(255,214,120,.14);
+           touch-action:none; cursor:crosshair; }
+  .overlay { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
+             text-align:center; color:#f5ecd7; background:rgba(4,8,20,.55); backdrop-filter:blur(3px);
+             border-radius:14px; padding:24px; z-index:5; }
+  .overlay.hidden { display:none; }
+  .overlay h1 { font-size:clamp(30px,6vw,54px); letter-spacing:.14em; font-weight:800;
+                text-shadow:0 0 26px rgba(255,205,90,.55), 0 3px 0 rgba(0,0,0,.4); }
+  .overlay h2 { font-size:clamp(24px,4.5vw,40px); letter-spacing:.1em; font-weight:800;
+                text-shadow:0 0 22px rgba(255,205,90,.5); }
+  .overlay .sub { margin-top:10px; font-size:clamp(13px,2.2vw,17px); color:#cfd8ec; line-height:1.75; max-width:560px; }
+  .overlay .sub b { color:#ffd678; }
+  .btn { margin-top:26px; padding:14px 46px; font-size:19px; font-weight:700; letter-spacing:.2em; color:#241a02;
+         background:linear-gradient(180deg,#ffe9a8,#ffc94d); border:none; border-radius:999px; cursor:pointer;
+         box-shadow:0 8px 28px rgba(255,201,77,.4); transition:transform .12s, box-shadow .12s; }
+  .btn:hover { transform:translateY(-2px) scale(1.03); box-shadow:0 12px 34px rgba(255,201,77,.55); }
+  .btn:active { transform:scale(.97); }
+  #hud { position:absolute; top:0; left:0; right:0; display:flex; justify-content:space-between; align-items:flex-start;
+         padding:14px 18px; color:#f5ecd7; z-index:4; pointer-events:none;
+         font-size:clamp(13px,2.4vw,18px); font-weight:700; text-shadow:0 2px 8px rgba(0,0,0,.8); }
+  #hud .box { background:rgba(6,12,28,.55); border:1px solid rgba(255,214,120,.25); border-radius:12px; padding:7px 14px; }
+  #hud .num { color:#ffd678; font-variant-numeric:tabular-nums; }
+  #lives { letter-spacing:.15em; }
+  #muteBtn { position:absolute; right:14px; bottom:12px; z-index:6; width:42px; height:42px; border-radius:50%;
+             border:1px solid rgba(255,214,120,.35); background:rgba(6,12,28,.65); color:#ffd678; font-size:19px; cursor:pointer; }
+  #finalScore { font-size:clamp(40px,8vw,68px); font-weight:800; color:#ffd678; margin-top:8px;
+                text-shadow:0 0 30px rgba(255,205,90,.6); font-variant-numeric:tabular-nums; }
+  .kbd { display:inline-block; padding:1px 8px; border:1px solid #8fa3c8; border-bottom-width:3px; border-radius:6px;
+         font-size:.85em; color:#e8eefc; background:rgba(20,32,60,.7); }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="stage">
+    <canvas id="game" width="960" height="540"></canvas>
+    <div id="hud">
+      <div class="box">得分 <span class="num" id="score">0</span> · 救下 <span class="num" id="saved">0</span> 艘</div>
+      <div class="box"><span id="lives">♥♥♥</span> · <span class="num" id="timer">75</span> 秒</div>
+    </div>
+    <div class="overlay" id="startScreen">
+      <h1>灯塔守夜人</h1>
+      <p class="sub">暴风雪夜，船只正摸黑驶向港口。<br>
+      移动鼠标 / 拖动手指转动<b>灯光</b>，照亮船只为它引航——灯下停留越久，航线越稳。<br>
+      小心<b>礁石会挡住光线</b>。漏掉 <b>3 艘</b>船，或 75 秒到时，守夜结束。<br>
+      <span class="kbd">←</span> <span class="kbd">→</span> 也能转灯</p>
+      <button class="btn" id="startBtn">开始守夜</button>
+    </div>
+    <div class="overlay hidden" id="endScreen">
+      <h2 id="endTitle">天亮了</h2>
+      <div id="finalScore">0</div>
+      <p class="sub" id="endDetail"></p>
+      <button class="btn" id="restartBtn">再守一夜</button>
+    </div>
+    <button id="muteBtn" title="静音/开声">🔊</button>
+  </div>
+</div>
+<script>
+"use strict";
+/* ============ 灯塔守夜人 Lighthouse Keeper ============
+   纯前端 Canvas 迷你游戏 · 单局 75 秒 · 无外部素材
+   玩法：转动灯塔光束照亮船只累积引航值，满格后船只安全靠岸得分；
+         礁石遮挡光线；未引航船只撞岸/触礁记漏船，漏 3 艘或时间到结束。 */
+const W = 960, H = 540;
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+const $ = id => document.getElementById(id);
+
+/* ---------- 自适应缩放（保持 16:9） ---------- */
+function fit() {
+  const s = Math.min(innerWidth / W, innerHeight / H) * 0.985;
+  canvas.style.width = (W * s) + "px";
+  canvas.style.height = (H * s) + "px";
+}
+addEventListener("resize", fit); fit();
+
+/* ---------- 常量与状态 ---------- */
+const LIGHT = { x: 128, y: 196 };            // 灯塔灯室位置
+const DOCK_X = 168;                          // 靠岸判定线
+const GAME_TIME = 75;
+const REEFS = [                              // 礁石（挡光）
+  { x: 470, y: 330, r: 46 },
+  { x: 660, y: 205, r: 38 },
+  { x: 800, y: 400, r: 52 },
+];
+let state = "menu";                          // menu | playing | over
+let beamAngle = -0.15, beamTarget = -0.15;   // 光束角度（弧度，0=向右）
+const BEAM_HALF = 0.145;                      // 光束半角
+let ships = [], particles = [], floaters = [], snow = [];
+let score = 0, saved = 0, lost = 0, timeLeft = GAME_TIME, elapsed = 0;
+let spawnTimer = 0, shake = 0, flash = 0;
+let pointer = { x: 700, y: 220, active: false };
+let keys = {};
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const angDiff = (a, b) => { let d = a - b; while (d > Math.PI) d -= 2*Math.PI; while (d < -Math.PI) d += 2*Math.PI; return d; };
+
+for (let i = 0; i < 160; i++) snow.push({ x: rand(0, W), y: rand(0, H), r: rand(1, 3.2), v: rand(28, 85), ph: rand(0, 6.28) });
+
+/* ---------- 原创合成音效（WebAudio，无素材文件） ---------- */
+let AC = null, muted = false, windGain = null;
+function audioInit() {
+  if (AC) { if (AC.state === "suspended") AC.resume(); return; }
+  try {
+    AC = new (window.AudioContext || window.webkitAudioContext)();
+    // 风声：滤波噪声，缓慢起伏
+    const len = AC.sampleRate * 2, buf = AC.createBuffer(1, len, AC.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    const src = AC.createBufferSource(); src.buffer = buf; src.loop = true;
+    const f = AC.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 420;
+    windGain = AC.createGain(); windGain.gain.value = 0.035;
+    const lfo = AC.createOscillator(), lfoG = AC.createGain();
+    lfo.frequency.value = 0.13; lfoG.gain.value = 0.02;
+    lfo.connect(lfoG); lfoG.connect(windGain.gain);
+    src.connect(f); f.connect(windGain); windGain.connect(AC.destination);
+    src.start(); lfo.start();
+  } catch (e) { AC = null; }
+}
+function tone(freq, dur, type, vol, slideTo) {
+  if (!AC || muted) return;
+  const o = AC.createOscillator(), g = AC.createGain(), t = AC.currentTime;
+  o.type = type || "sine"; o.frequency.setValueAtTime(freq, t);
+  if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+  g.gain.setValueAtTime(vol || 0.12, t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g); g.connect(AC.destination); o.start(t); o.stop(t + dur + 0.02);
+}
+const sfx = {
+  click:  () => tone(660, 0.09, "triangle", 0.1, 880),
+  guided: () => { tone(880, 0.16, "sine", 0.13); setTimeout(() => tone(1318, 0.22, "sine", 0.12), 90); },
+  dock:   () => { tone(523, 0.14, "triangle", 0.13); setTimeout(() => tone(784, 0.2, "triangle", 0.13), 100); },
+  lost:   () => tone(160, 0.5, "sawtooth", 0.1, 55),
+  horn:   () => tone(196, 0.55, "triangle", 0.07, 185),
+  end:    () => [392, 523, 659, 784].forEach((f, i) => setTimeout(() => tone(f, 0.35, "sine", 0.12), i * 150)),
+};
+$("muteBtn").addEventListener("click", e => {
+  muted = !muted;
+  e.currentTarget.textContent = muted ? "🔇" : "🔊";
+  if (windGain) windGain.gain.value = muted ? 0 : 0.035;
+});
+
+/* ---------- 船只 ---------- */
+const ramp = () => Math.max(0, (elapsed - 15) / 60);      // 前15秒新手期，之后难度爬坡 0→1
+function spawnShip() {
+  const y = rand(215, 455);
+  ships.push({
+    x: W + 60, y, baseY: y,
+    vx: -(rand(40, 54) + ramp() * 68),                    // 后期明显加速（末段约108-122 px/s）
+    charge: 0,                                            // 引航值 0..1
+    guided: false, lit: false, blocked: false,
+    hue: [28, 200, 350, 130, 265][Math.floor(rand(0, 5))],
+    bob: rand(0, 6.28), size: rand(0.85, 1.15), horned: false,
+  });
+}
+function segmentHitsCircle(x1, y1, x2, y2, c) {
+  const dx = x2 - x1, dy = y2 - y1, L2 = dx*dx + dy*dy;
+  let t = L2 ? ((c.x - x1) * dx + (c.y - y1) * dy) / L2 : 0;
+  t = clamp(t, 0.12, 0.92);                               // 礁石须在灯与船之间
+  const px = x1 + dx * t, py = y1 + dy * t;
+  return (px - c.x) ** 2 + (py - c.y) ** 2 < (c.r * 1.0) ** 2;
+}
+function burst(x, y, color, n) {
+  for (let i = 0; i < n; i++) particles.push({
+    x, y, vx: rand(-70, 70), vy: rand(-110, -10), life: rand(0.5, 1.1), t: 0, color, r: rand(1.5, 3.5) });
+}
+function floater(x, y, text, color) { floaters.push({ x, y, text, color, t: 0 }); }
+
+/* ---------- 输入 ---------- */
+function toGame(e) {
+  const r = canvas.getBoundingClientRect();
+  const cx = (e.touches ? e.touches[0].clientX : e.clientX);
+  const cy = (e.touches ? e.touches[0].clientY : e.clientY);
+  return { x: (cx - r.left) / r.width * W, y: (cy - r.top) / r.height * H };
+}
+canvas.addEventListener("pointermove", e => { pointer = { ...toGame(e), active: true }; });
+canvas.addEventListener("pointerdown", e => { pointer = { ...toGame(e), active: true }; audioInit(); });
+addEventListener("keydown", e => { keys[e.key] = true; if (e.key.startsWith("Arrow")) e.preventDefault(); });
+addEventListener("keyup",   e => { keys[e.key] = false; });
+
+/* ---------- 游戏流程 ---------- */
+function startGame() {
+  audioInit(); sfx.click();
+  ships = []; particles = []; floaters = [];
+  score = 0; saved = 0; lost = 0; elapsed = 0; timeLeft = GAME_TIME;
+  spawnTimer = 0.4; shake = 0; flash = 0; state = "playing";
+  $("startScreen").classList.add("hidden");
+  $("endScreen").classList.add("hidden");
+  updateHUD();
+}
+function endGame(reason) {
+  state = "over"; sfx.end();
+  $("endTitle").textContent = reason === "lost" ? "三艘船迷失在风雪里…" : "天亮了，守夜结束";
+  $("finalScore").textContent = score;
+  $("endDetail").innerHTML = "这一夜你救下了 <b>" + saved + "</b> 艘船" +
+    (lost ? "，漏掉 " + lost + " 艘" : "，一艘没漏") + "。<br>" +
+    (score >= 1200 ? "老守夜人看了都点头。" : score >= 700 ? "灯光稳得很，船长们记着你。" : "风雪太大了，再守一夜试试。");
+  $("endScreen").classList.remove("hidden");
+}
+function updateHUD() {
+  $("score").textContent = score;
+  $("saved").textContent = saved;
+  $("timer").textContent = Math.max(0, Math.ceil(timeLeft));
+  $("lives").textContent = "♥".repeat(Math.max(0, 3 - lost)) + "♡".repeat(Math.min(3, lost));
+  $("lives").style.color = lost >= 2 ? "#ff8f8f" : "";
+}
+$("startBtn").addEventListener("click", startGame);
+$("restartBtn").addEventListener("click", startGame);
+
+/* ---------- 更新 ---------- */
+function update(dt) {
+  // 光束朝向：指针优先，方向键微调
+  if (pointer.active) beamTarget = Math.atan2(pointer.y - LIGHT.y, pointer.x - LIGHT.x);
+  if (keys["ArrowLeft"] || keys["ArrowUp"])   beamTarget -= 1.9 * dt;
+  if (keys["ArrowRight"] || keys["ArrowDown"]) beamTarget += 1.9 * dt;
+  beamTarget = clamp(beamTarget, -1.05, 1.15);
+  beamAngle += angDiff(beamTarget, beamAngle) * Math.min(1, dt * 9);
+
+  // 雪
+  for (const s of snow) {
+    s.y += s.v * dt; s.x += Math.sin(elapsed * 1.4 + s.ph) * 26 * dt - (14 + ramp() * 34) * dt;
+    if (s.y > H + 4) { s.y = -4; s.x = rand(0, W); }
+    if (s.x < -4) s.x = W + 4;
+  }
+  particles = particles.filter(p => (p.t += dt) < p.life);
+  for (const p of particles) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 190 * dt; }
+  floaters = floaters.filter(f => (f.t += dt) < 1.25);
+  for (const f of floaters) f.y -= 34 * dt;
+  shake = Math.max(0, shake - dt * 26);
+  flash = Math.max(0, flash - dt * 2.2);
+
+  if (state !== "playing") return;
+  elapsed += dt; timeLeft = GAME_TIME - elapsed;
+  if (timeLeft <= 0) { updateHUD(); endGame("time"); return; }
+
+  spawnTimer -= dt;
+  if (spawnTimer <= 0) {
+    spawnShip();
+    // 后期双船同屏压力：40秒后35%、55秒后50%概率同批再来一艘（错开航线）
+    const doubleChance = elapsed > 55 ? 0.5 : elapsed > 40 ? 0.35 : 0;
+    if (Math.random() < doubleChance) { spawnShip(); ships[ships.length-1].x += rand(90, 200); }
+    spawnTimer = rand(2.6, 3.4) - ramp() * 1.6;           // 末段约1.0-1.8秒一艘
+  }
+
+  for (const sh of ships) {
+    sh.x += sh.vx * dt;
+    sh.y = sh.baseY + Math.sin(elapsed * 1.7 + sh.bob) * 5;
+    if (!sh.horned && sh.x < W - 30) { sh.horned = true; if (Math.random() < 0.5) sfx.horn(); }
+
+    // 是否被光束照到（角度内 + 未被礁石挡住）
+    const ang = Math.atan2(sh.y - LIGHT.y, sh.x - LIGHT.x);
+    const inBeam = Math.abs(angDiff(ang, beamAngle)) < BEAM_HALF && sh.x > LIGHT.x + 40;
+    sh.blocked = inBeam && REEFS.some(r => segmentHitsCircle(LIGHT.x, LIGHT.y, sh.x, sh.y, r));
+    sh.lit = inBeam && !sh.blocked;
+
+    if (sh.lit && !sh.guided) {
+      sh.charge = Math.min(1, sh.charge + dt / (1.2 + ramp() * 0.55));  // 引航照亮1.2秒→末段1.75秒
+      if (Math.random() < 0.35) burst(sh.x + rand(-16, 16), sh.y - 14, "#ffd678", 1);
+      if (sh.charge >= 1) {
+        sh.guided = true; sfx.guided();
+        floater(sh.x, sh.y - 46, "航线锁定！", "#9fe8a8");
+        burst(sh.x, sh.y - 18, "#9fe8a8", 16);
+      }
+    } else if (!sh.guided) {
+      sh.charge = Math.max(0, sh.charge - dt * (0.22 + ramp() * 0.18));  // 离开光束衰减加快
+    }
+    // 触礁判定（未引航时贴近礁石）
+    if (!sh.guided && REEFS.some(r => (sh.x - r.x) ** 2 + (sh.y - r.y) ** 2 < (r.r * 0.84) ** 2)) sh.dead = "reef";
+    // 靠岸判定
+    if (sh.x <= DOCK_X) sh.dead = sh.guided ? "dock" : "shore";
+  }
+  for (const sh of ships.filter(s => s.dead)) {
+    if (sh.dead === "dock") {
+      const pts = 100 + Math.round(timeLeft);             // 越早救下分越高
+      score += pts; saved++; sfx.dock();
+      floater(DOCK_X + 30, sh.y - 40, "+" + pts, "#ffd678");
+      burst(DOCK_X + 10, sh.y - 10, "#ffd678", 20);
+    } else {
+      lost++; shake = 7; flash = 0.55; sfx.lost();
+      floater(Math.max(90, sh.x), sh.y - 44, sh.dead === "reef" ? "触礁了！" : "撞岸了！", "#ff9d9d");
+      burst(sh.x, sh.y, "#cfe0ff", 24);
+    }
+  }
+  ships = ships.filter(s => !s.dead);
+  updateHUD();
+  if (lost >= 3) endGame("lost");
+}
+
+/* ---------- 绘制 ---------- */
+function drawShip(sh) {
+  ctx.save(); ctx.translate(sh.x, sh.y); ctx.scale(sh.size, sh.size);
+  ctx.rotate(Math.sin(elapsed * 1.7 + sh.bob) * 0.045);
+  // 船身
+  ctx.fillStyle = `hsl(${sh.hue},42%,${sh.lit || sh.guided ? 34 : 17}%)`;
+  ctx.beginPath();
+  ctx.moveTo(-30, 2); ctx.lineTo(30, 2); ctx.lineTo(21, 15); ctx.lineTo(-19, 15); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "rgba(255,255,255,.16)"; ctx.fillRect(-30, 2, 60, 3);
+  // 桅杆与帆
+  ctx.strokeStyle = sh.lit || sh.guided ? "#d8c9a3" : "#5a6480"; ctx.lineWidth = 2.4;
+  ctx.beginPath(); ctx.moveTo(0, 2); ctx.lineTo(0, -34); ctx.stroke();
+  ctx.fillStyle = sh.guided ? "#eaf6df" : sh.lit ? "#f3e9cf" : "#78839e";
+  ctx.beginPath(); ctx.moveTo(2, -33); ctx.quadraticCurveTo(20, -18, 3, -3); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(-2, -30); ctx.quadraticCurveTo(-16, -17, -3, -4); ctx.closePath();
+  ctx.fillStyle = sh.guided ? "#d9ecc8" : sh.lit ? "#e2d3ac" : "#626d88"; ctx.fill();
+  // 船头灯
+  const lamp = sh.guided ? "#7dff9a" : sh.lit ? "#ffd678" : "#ff7b6b";
+  const g = ctx.createRadialGradient(-24, -4, 0, -24, -4, 17);
+  g.addColorStop(0, lamp); g.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.globalAlpha = sh.guided || sh.lit ? 0.95 : 0.55;
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(-24, -4, 17, 0, 6.29); ctx.fill();
+  ctx.globalAlpha = 1; ctx.fillStyle = lamp;
+  ctx.beginPath(); ctx.arc(-24, -4, 3.2, 0, 6.29); ctx.fill();
+  ctx.restore();
+  // 引航进度环
+  if (!sh.guided && sh.charge > 0.02) {
+    ctx.strokeStyle = "rgba(255,214,120,.9)"; ctx.lineWidth = 3.4; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.arc(sh.x, sh.y - 30, 13, -Math.PI / 2, -Math.PI / 2 + sh.charge * 6.283); ctx.stroke();
+  }
+  if (sh.blocked) {  // 被礁石挡光提示
+    ctx.fillStyle = "rgba(255,157,157,.95)"; ctx.font = "700 13px sans-serif"; ctx.textAlign = "center";
+    ctx.fillText("礁石挡光", sh.x, sh.y - 52);
+  }
+}
+function draw() {
+  ctx.save();
+  if (shake > 0) ctx.translate(rand(-shake, shake), rand(-shake, shake));
+  // 夜空
+  const sky = ctx.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, "#081226"); sky.addColorStop(0.45, "#10203f"); sky.addColorStop(0.72, "#16304e");
+  ctx.fillStyle = sky; ctx.fillRect(-12, -12, W + 24, H + 24);
+  // 月亮与云
+  const mg = ctx.createRadialGradient(828, 74, 6, 828, 74, 95);
+  mg.addColorStop(0, "rgba(245,240,214,.95)"); mg.addColorStop(0.28, "rgba(230,225,195,.4)"); mg.addColorStop(1, "rgba(230,225,195,0)");
+  ctx.fillStyle = mg; ctx.beginPath(); ctx.arc(828, 74, 95, 0, 6.29); ctx.fill();
+  ctx.fillStyle = "#f2ecd4"; ctx.beginPath(); ctx.arc(828, 74, 27, 0, 6.29); ctx.fill();
+  ctx.fillStyle = "rgba(16,30,56,.75)";
+  for (let i = 0; i < 4; i++) {
+    const cx = ((i * 290 + elapsed * (7 + i * 3)) % (W + 320)) - 160, cy = 52 + i * 34;
+    ctx.beginPath(); ctx.ellipse(cx, cy, 120, 17, 0, 0, 6.29); ctx.ellipse(cx + 60, cy + 8, 90, 13, 0, 0, 6.29); ctx.fill();
+  }
+  // 海面
+  const sea = ctx.createLinearGradient(0, 300, 0, H);
+  sea.addColorStop(0, "#0d2a47"); sea.addColorStop(1, "#06182e");
+  ctx.fillStyle = sea; ctx.fillRect(-12, 298, W + 24, H - 286);
+  ctx.strokeStyle = "rgba(150,190,235,.28)"; ctx.lineWidth = 1.6;
+  for (let row = 0; row < 7; row++) {
+    ctx.beginPath();
+    for (let x = 0; x <= W; x += 16) {
+      const y = 322 + row * 32 + Math.sin(x * 0.022 + elapsed * (1.5 + row * 0.22) + row * 2.1) * 4.5;
+      x === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    }
+    ctx.globalAlpha = 0.75 - row * 0.08; ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  // 月光水痕
+  ctx.fillStyle = "rgba(240,235,205,.10)";
+  for (let i = 0; i < 26; i++) {
+    const y = 312 + i * 9, wdt = 26 + Math.sin(elapsed * 2 + i * 1.7) * 14 + i * 2.4;
+    ctx.fillRect(828 - wdt / 2 + Math.sin(i * 3.3) * 16, y, wdt, 2.4);
+  }
+  // 港口小岛与码头灯
+  ctx.fillStyle = "#0a1626";
+  ctx.beginPath(); ctx.moveTo(-12, H + 12); ctx.lineTo(-12, 330);
+  ctx.quadraticCurveTo(70, 292, 150, 330); ctx.quadraticCurveTo(196, 356, 186, 430);
+  ctx.lineTo(196, H + 12); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "rgba(255,255,255,.75)";                       // 岛上积雪
+  ctx.beginPath(); ctx.ellipse(74, 318, 86, 13, -0.06, 0, 6.29); ctx.fill();
+  for (const [lx, ly] of [[168, 392], [176, 452]]) {             // 码头灯
+    const g = ctx.createRadialGradient(lx, ly, 0, lx, ly, 30);
+    g.addColorStop(0, "rgba(255,205,100,.9)"); g.addColorStop(1, "rgba(255,205,100,0)");
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(lx, ly, 30, 0, 6.29); ctx.fill();
+    ctx.fillStyle = "#ffd678"; ctx.beginPath(); ctx.arc(lx, ly, 3.4, 0, 6.29); ctx.fill();
+  }
+  // 礁石
+  for (const r of REEFS) {
+    ctx.fillStyle = "#0b1424";
+    ctx.beginPath();
+    ctx.moveTo(r.x - r.r, r.y + r.r * 0.55);
+    ctx.lineTo(r.x - r.r * 0.55, r.y - r.r * 0.5);
+    ctx.lineTo(r.x - r.r * 0.1, r.y - r.r * 0.95);
+    ctx.lineTo(r.x + r.r * 0.45, r.y - r.r * 0.55);
+    ctx.lineTo(r.x + r.r, r.y + r.r * 0.55);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "rgba(235,242,255,.8)";
+    ctx.beginPath(); ctx.ellipse(r.x - r.r * 0.08, r.y - r.r * 0.88, r.r * 0.34, r.r * 0.13, -0.25, 0, 6.29); ctx.fill();
+    ctx.strokeStyle = "rgba(190,220,255,.4)"; ctx.lineWidth = 2;  // 浪花
+    ctx.beginPath(); ctx.ellipse(r.x, r.y + r.r * 0.55, r.r * 1.12, 7, 0, 0.15, Math.PI - 0.15); ctx.stroke();
+  }
+  // 船只（光束之下先画，光束以加色叠加）
+  for (const sh of ships) drawShip(sh);
+  // 灯塔光束
+  ctx.save(); ctx.globalCompositeOperation = "lighter";
+  const beamLen = 1150;
+  for (const [half, alpha] of [[BEAM_HALF * 1.7, 0.10], [BEAM_HALF, 0.20], [BEAM_HALF * 0.45, 0.22]]) {
+    const grad = ctx.createRadialGradient(LIGHT.x, LIGHT.y, 10, LIGHT.x, LIGHT.y, beamLen);
+    grad.addColorStop(0, `rgba(255,226,150,${alpha + 0.25})`);
+    grad.addColorStop(0.45, `rgba(255,205,95,${alpha})`);
+    grad.addColorStop(1, "rgba(255,190,70,0)");
+    ctx.fillStyle = grad; ctx.beginPath(); ctx.moveTo(LIGHT.x, LIGHT.y);
+    ctx.arc(LIGHT.x, LIGHT.y, beamLen, beamAngle - half, beamAngle + half); ctx.closePath(); ctx.fill();
+  }
+  // 礁石光影（挡光的暗楔）
+  ctx.globalCompositeOperation = "source-over";
+  for (const r of REEFS) {
+    const a = Math.atan2(r.y - LIGHT.y, r.x - LIGHT.x);
+    if (Math.abs(angDiff(a, beamAngle)) < BEAM_HALF * 1.9) {
+      const spread = Math.atan2(r.r * 1.08, Math.hypot(r.x - LIGHT.x, r.y - LIGHT.y));
+      ctx.fillStyle = "rgba(5,10,24,.52)"; ctx.beginPath(); ctx.moveTo(r.x, r.y);
+      ctx.arc(LIGHT.x, LIGHT.y, beamLen, a - spread, a + spread); ctx.closePath(); ctx.fill();
+    }
+  }
+  ctx.restore();
+  // 灯塔本体
+  ctx.save(); ctx.translate(112, 318);
+  ctx.fillStyle = "#e8e2d2";                                      // 塔身
+  ctx.beginPath(); ctx.moveTo(-24, 0); ctx.lineTo(-15, -104); ctx.lineTo(15, -104); ctx.lineTo(24, 0); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "#c0392b";                                      // 红色条纹
+  for (const [y0, y1, w0, w1] of [[-26, -48, 21.5, 19.5], [-70, -92, 17.5, 16]]) {
+    ctx.beginPath(); ctx.moveTo(-w0, y0); ctx.lineTo(-w1, y1); ctx.lineTo(w1, y1); ctx.lineTo(w0, y0); ctx.closePath(); ctx.fill();
+  }
+  ctx.fillStyle = "#22304d"; ctx.fillRect(-19, -112, 38, 9);      // 灯室底座
+  const lampGlow = ctx.createRadialGradient(16, -122, 2, 16, -122, 52);
+  lampGlow.addColorStop(0, "rgba(255,240,190,1)"); lampGlow.addColorStop(0.35, "rgba(255,210,100,.55)");
+  lampGlow.addColorStop(1, "rgba(255,210,100,0)");
+  ctx.fillStyle = lampGlow; ctx.beginPath(); ctx.arc(16, -122, 52, 0, 6.29); ctx.fill();
+  ctx.fillStyle = "#ffe9a8"; ctx.fillRect(4, -134, 24, 22);       // 灯室玻璃
+  ctx.strokeStyle = "#22304d"; ctx.lineWidth = 2.4; ctx.strokeRect(4, -134, 24, 22);
+  ctx.beginPath(); ctx.moveTo(16, -134); ctx.lineTo(16, -112); ctx.stroke();
+  ctx.fillStyle = "#16233d";                                      // 塔顶
+  ctx.beginPath(); ctx.moveTo(-2, -134); ctx.lineTo(16, -152); ctx.lineTo(34, -134); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "rgba(255,214,120,.95)"; ctx.fillRect(-4, -62, 8, 11);  // 小窗
+  ctx.fillStyle = "#3a2a18"; ctx.fillRect(-7, -24, 14, 24);       // 门
+  ctx.restore();
+  // 雾气（随难度变浓）
+  const fog = state === "playing" ? 0.10 + ramp() * 0.30 : 0.12;
+  const fg = ctx.createLinearGradient(0, 240, 0, H);
+  fg.addColorStop(0, "rgba(190,205,230,0)"); fg.addColorStop(1, `rgba(190,205,230,${fog})`);
+  ctx.fillStyle = fg; ctx.fillRect(-12, 240, W + 24, H - 228);
+  // 雪
+  ctx.fillStyle = "rgba(255,255,255,.88)";
+  for (const s of snow) { ctx.globalAlpha = 0.35 + s.r * 0.2; ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 6.29); ctx.fill(); }
+  ctx.globalAlpha = 1;
+  // 粒子与飘字
+  for (const p of particles) {
+    ctx.globalAlpha = 1 - p.t / p.life; ctx.fillStyle = p.color;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 6.29); ctx.fill();
+  }
+  ctx.globalAlpha = 1; ctx.textAlign = "center"; ctx.font = "800 19px sans-serif";
+  for (const f of floaters) {
+    ctx.globalAlpha = 1 - f.t / 1.25; ctx.fillStyle = f.color;
+    ctx.shadowColor = "rgba(0,0,0,.85)"; ctx.shadowBlur = 6;
+    ctx.fillText(f.text, f.x, f.y); ctx.shadowBlur = 0;
+  }
+  ctx.globalAlpha = 1;
+  if (flash > 0) { ctx.fillStyle = `rgba(255,70,60,${flash * 0.35})`; ctx.fillRect(-12, -12, W + 24, H + 24); }
+  // 暗角
+  const vg = ctx.createRadialGradient(W/2, H/2, H * 0.55, W/2, H/2, W * 0.72);
+  vg.addColorStop(0, "rgba(0,0,0,0)"); vg.addColorStop(1, "rgba(0,0,0,.42)");
+  ctx.fillStyle = vg; ctx.fillRect(-12, -12, W + 24, H + 24);
+  ctx.restore();
+}
+
+/* ---------- 主循环 ---------- */
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  update(dt); draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+updateHUD();
+
+/* 供自动化验证读取状态（不影响游玩） */
+window.__keeper = { get state() { return state; }, get score() { return score; },
+  get saved() { return saved; }, get lost() { return lost; },
+  get ships() { return ships.map(s => ({ x: Math.round(s.x), y: Math.round(s.y),
+    charge: +s.charge.toFixed(2), guided: s.guided, lit: s.lit, blocked: s.blocked })); },
+  get timeLeft() { return Math.round(timeLeft); }, start: startGame };
+if (new URLSearchParams(location.search).has("autostart")) startGame();
+</script>
+</body>
+</html>
