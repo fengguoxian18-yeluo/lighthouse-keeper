@@ -185,7 +185,7 @@ function toGame(e) {
 }
 canvas.addEventListener("pointermove", e => { pointer = { ...toGame(e), active: true }; });
 canvas.addEventListener("pointerdown", e => { pointer = { ...toGame(e), active: true }; audioInit(); });
-addEventListener("keydown", e => { keys[e.key] = true; if (e.key.startsWith("Arrow")) e.preventDefault(); });
+addEventListener("keydown", e => { keys[e.key] = true; if (e.key.startsWith("Arrow")) { pointer.active = false; e.preventDefault(); } });
 addEventListener("keyup",   e => { keys[e.key] = false; });
 
 /* ---------- 游戏流程 ---------- */
