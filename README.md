@@ -1,3 +1,5 @@
+> **English:** [English README](README_EN.md)
+
 # 灯塔守夜人 · Lighthouse Keeper
 
 Cloud9 x JetBrains 黑客松 Category 3「Event Mini Game」参赛作品（待 feng 确认，尚未提交）。
